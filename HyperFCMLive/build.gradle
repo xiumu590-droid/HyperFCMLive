@@ -10,7 +10,7 @@ android {
         minSdkVersion 27
         targetSdkVersion 37
         versionCode rootProject.ext.commitCount
-        versionName "1.4.1"
+        versionName "1.4.2"
     }
 
     Properties localProperties = new Properties()
