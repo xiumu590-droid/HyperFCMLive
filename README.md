@@ -1,3 +1,73 @@
-# 修复澎湃系统谷歌推送重连
+# HyperFCMLive (OS3/OS4 适配版)
 
-去除澎湃系统对谷歌推送连接相关广播的限制。启用模块后，系统耗电可能会增加。
+一句话介绍：**修复澎湃系统对谷歌推送（FCM/GMS）的广播与冻结限制，并内置「一键注册微信 FCM」工具的 LSPosed 模块。**
+
+## 功能
+
+- **解除澎湃对 GMS 推送的系统级限制**（`system_server` + `powerkeeper` 双侧 hook）
+  - 放行 GCM/FCM 相关广播（`GCM_RECONNECT`、`HEARTBEAT_ALARM` 等），不再被冻结延迟
+  - 阻断 `triggerGMSLimitAction` 快速冻结 GMS，GMS 不再被限速/断网
+  - GMS 移出系统黑名单、断网黑名单，加入 Doze 白名单
+  - 推送广播自动补 `FLAG_INCLUDE_STOPPED_PACKAGES` 并临时加入电源豁免
+- **自适应 HyperOS 3.0 与 HyperOS 4.x**（同一 APK，运行时探测）
+  - OS4：`triggerGMSLimitAction` 无参新链路、`ListAppsManager` 静态字段重命名均已适配
+  - PowerKeeper 旧 API（`initGmsChain` 等）存在才 hook，缺失时静默跳过
+- **一键注册微信 FCM**（桌面图标打开）
+  - 开关弹窗说明注册成功后的省电配置 → 自动清理旧 token → 重启微信 → 轮询注册结果
+  - 注册成功后无需自启动，省电策略设为「智能限制后台运行」即可收到推送
+
+## 安装
+
+1. 需要 Root + LSPosed（KernelSU 可用 ZygiskNext + LSPosed）
+2. 安装 `HyperFCMLive-<版本>.apk`
+3. LSPosed 中启用模块，作用域勾选 **system** 和 **com.miui.powerkeeper**
+4. 重启设备
+
+> 已知适配设备：Redmi K Pad 2（OS 4.0.4.0 / Android 17）、Redmi K60 Ultra（OS 3.0.305.0 / Android 16）
+
+## 使用示例：一键注册微信 FCM
+
+前提：Google Play 版微信（国内商店版无 FCM），网络可直连 `mtalk.google.com`（无需代理）。
+
+1. 打开桌面图标「修复澎湃系统谷歌推送重连」
+2. 打开 **一键注册微信 FCM** 开关，阅读弹窗提示后确认
+3. 等待自动完成（约 25 秒），弹出「注册成功」即完成
+4. 微信应用信息中把省电策略改为 **智能限制后台运行**，无需自启动
+
+手动验证注册成功（需 root）：
+
+```bash
+grep '|T|' /data/data/com.tencent.mm/shared_prefs/com.google.android.gms.appid.xml
+```
+
+有 `|T|` 条目即注册成功；失效（约每月一次）时重复第 2 步即可。
+
+## 目录结构
+
+```
+HyperFCMLive/
+├── HyperFCMLive/                  # 主模块
+│   └── src/main/
+│       ├── java/.../fcmlive/
+│       │   ├── Hooker.java        # 全部 Xposed hook（系统框架 + powerkeeper 双侧）
+│       │   ├── RegisterActivity.java  # 一键注册微信 FCM 界面
+│       │   └── Utils.java
+│       ├── res/values*/           # 模块名称与描述
+│       ├── resources/META-INF/xposed/  # module.prop / scope.list
+│       └── AndroidManifest.xml
+├── hiddenapi/                     # 隐藏 API 桥接（bridge/stubs）
+├── build.gradle / settings.gradle  # AGP 9.2.1 + Gradle 9.6.0
+└── .github/workflows/android.yml   # CI 构建
+```
+
+## 构建
+
+```bash
+./gradlew assembleRelease
+```
+
+需要 JDK 21、Android SDK Platform 37、build-tools 37。
+
+## License
+
+GPL-3.0（继承上游 [Howard20181/HyperOS_FCM_Live](https://github.com/Howard20181/HyperOS_FCM_Live)）

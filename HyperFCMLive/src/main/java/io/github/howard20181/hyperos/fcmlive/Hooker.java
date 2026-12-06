@@ -203,24 +203,35 @@ public class Hooker extends XposedModule {
             log(Log.ERROR, TAG, "Failed to hook GreezeManagerService#deferBroadcastForMiui", e);
         }
         Method triggerGMSLimitActionMethod;
+        boolean noArgTrigger;
         try {
             triggerGMSLimitActionMethod = GreezeManagerServiceClass.getDeclaredMethod("triggerGMSLimitAction", boolean.class);
+            noArgTrigger = false;
         } catch (NoSuchMethodException ignored) {
+            // HyperOS 4: no-arg variant, called from updateGmsNetStatus and
+            // AurogonImmobulusMode cloud control to quick-freeze GMS UIDs.
             triggerGMSLimitActionMethod = GreezeManagerServiceClass.getDeclaredMethod("triggerGMSLimitAction");
+            noArgTrigger = true;
         }
         Method finalTriggerGMSLimitActionMethod = triggerGMSLimitActionMethod;
+        boolean finalNoArgTrigger = noArgTrigger;
         Utils.evaluate(hook(triggerGMSLimitActionMethod), h -> setHookId(h, finalTriggerGMSLimitActionMethod.getName())
         ).intercept(chain -> {
-            if (!chain.getArgs().isEmpty()) {
-                var args = chain.getArgs().toArray();
-                args[0] = false;
-                return chain.proceed(args);
-            } else {
-                var mGmsLimitEnabled = GreezeManagerServiceClass.getDeclaredField("mGmsLimitEnabled");
-                mGmsLimitEnabled.setAccessible(true);
-                mGmsLimitEnabled.setBoolean(chain.getThisObject(), false);
-                return chain.proceed();
+            if (finalNoArgTrigger) {
+                // Block the GMS limit entirely: this only removes GMS from the
+                // Aurogon allow list and quick-freezes GMS UIDs.
+                try {
+                    var mGmsLimitEnabled = GreezeManagerServiceClass.getDeclaredField("mGmsLimitEnabled");
+                    mGmsLimitEnabled.setAccessible(true);
+                    mGmsLimitEnabled.setBoolean(chain.getThisObject(), false);
+                } catch (Exception e) {
+                    log(Log.ERROR, TAG, "Failed to clear mGmsLimitEnabled", e);
+                }
+                return null;
             }
+            var args = chain.getArgs().toArray();
+            args[0] = false;
+            return chain.proceed(args);
         });
         deoptimize(triggerGMSLimitActionMethod);
     }
@@ -238,8 +249,19 @@ public class Hooker extends XposedModule {
     private void hookListAppsManager(ClassLoader classLoader) throws ClassNotFoundException,
             NoSuchFieldException {
         var ListAppsManagerClass = classLoader.loadClass("com.miui.server.greeze.power.ListAppsManager");
-        var mSystemBlackListField = ListAppsManagerClass.getDeclaredField("mSystemBlackList");
+        // HyperOS 4: mSystemBlackList -> static SYSTEM_BLACK_LIST
+        java.lang.reflect.Field mSystemBlackListField;
+        boolean systemBlackListStatic;
+        try {
+            mSystemBlackListField = ListAppsManagerClass.getDeclaredField("mSystemBlackList");
+            systemBlackListStatic = false;
+        } catch (NoSuchFieldException e) {
+            mSystemBlackListField = ListAppsManagerClass.getDeclaredField("SYSTEM_BLACK_LIST");
+            systemBlackListStatic = true;
+        }
         mSystemBlackListField.setAccessible(true);
+        java.lang.reflect.Field finalSystemBlackListField = mSystemBlackListField;
+        boolean finalSystemBlackListStatic = systemBlackListStatic;
         var PowerStrategyModeConstructors = ListAppsManagerClass.getDeclaredConstructors();
         for (var constructor : PowerStrategyModeConstructors) {
             Utils.evaluate(hook(constructor), h -> setHookId(h, constructor.getName())
@@ -248,7 +270,8 @@ public class Hooker extends XposedModule {
                     return chain.proceed();
                 } finally {
                     try {
-                        var mSystemBlackList = (List<String>) mSystemBlackListField.get(chain.getThisObject());
+                        var mSystemBlackList = (List<String>) finalSystemBlackListField.get(
+                                finalSystemBlackListStatic ? null : chain.getThisObject());
                         if (mSystemBlackList != null) {
                             mSystemBlackList.remove(GMS_PACKAGE_NAME);
                         }
@@ -261,12 +284,24 @@ public class Hooker extends XposedModule {
         }
         try {
             var isInWhiteListMethod = ListAppsManagerClass.getDeclaredMethod("isInWhiteList", String.class);
-            var mUseDataWhiteListField = ListAppsManagerClass.getDeclaredField("mUseDataWhiteList");
+            // HyperOS 4: mUseDataWhiteList -> static USE_DATA_WHITE_LIST
+            java.lang.reflect.Field mUseDataWhiteListField;
+            boolean useDataWhiteListStatic;
+            try {
+                mUseDataWhiteListField = ListAppsManagerClass.getDeclaredField("mUseDataWhiteList");
+                useDataWhiteListStatic = false;
+            } catch (NoSuchFieldException e) {
+                mUseDataWhiteListField = ListAppsManagerClass.getDeclaredField("USE_DATA_WHITE_LIST");
+                useDataWhiteListStatic = true;
+            }
             mUseDataWhiteListField.setAccessible(true);
+            java.lang.reflect.Field finalUseDataWhiteListField = mUseDataWhiteListField;
+            boolean finalUseDataWhiteListStatic = useDataWhiteListStatic;
             Utils.evaluate(hook(isInWhiteListMethod), h -> setHookId(h, isInWhiteListMethod.getName())
             ).intercept(chain -> {
                 try {
-                    var mUseDataWhiteList = (Set<String>) mUseDataWhiteListField.get(chain.getThisObject());
+                    var mUseDataWhiteList = (Set<String>) finalUseDataWhiteListField.get(
+                            finalUseDataWhiteListStatic ? null : chain.getThisObject());
                     if (mUseDataWhiteList != null) {
                         mUseDataWhiteList.add(GMS_PACKAGE_NAME);
                     }
@@ -277,6 +312,17 @@ public class Hooker extends XposedModule {
             });
         } catch (NoSuchMethodException e) {
             log(Log.ERROR, TAG, "Failed to hook ListAppsManager#isInWhiteList", e);
+        }
+        // HyperOS 4: remove GMS from static SYSTEM_BLACK_LIST (checked via isIncludeSystemBlack)
+        if (systemBlackListStatic) {
+            try {
+                var systemBlackList = (List<String>) mSystemBlackListField.get(null);
+                if (systemBlackList != null && systemBlackList.remove(GMS_PACKAGE_NAME)) {
+                    log(Log.INFO, TAG, "Removed GMS from ListAppsManager.SYSTEM_BLACK_LIST");
+                }
+            } catch (Exception e) {
+                log(Log.ERROR, TAG, "Failed to modify ListAppsManager.SYSTEM_BLACK_LIST", e);
+            }
         }
     }
 
@@ -354,33 +400,47 @@ public class Hooker extends XposedModule {
 
     private void hookGmsObserver(ClassLoader classLoader) throws ClassNotFoundException,
             NoSuchMethodException {
-        var NetdExecutorClass = classLoader.loadClass("com.miui.powerkeeper.utils.NetdExecutor");
-        var initGmsChainMethod = NetdExecutorClass.getDeclaredMethod("initGmsChain", String.class, int.class, String.class);
-        Utils.evaluate(hook(initGmsChainMethod), h -> setHookId(h, initGmsChainMethod.getName())
-        ).intercept(chain -> {
-            var args = chain.getArgs().toArray();
-            args[2] = "ACCEPT";
-            return chain.proceed(args);
-        });
-        deoptimize(initGmsChainMethod);
-        var GmsObserverClass = classLoader.loadClass("com.miui.powerkeeper.utils.GmsObserver");
-        Hooker hooker = chain -> {
-            var args = chain.getArgs().toArray();
-            args[0] = false;
-            return chain.proceed(args);
-        };
-        var updateGmsAlarmMethod = GmsObserverClass.getDeclaredMethod("updateGmsAlarm", boolean.class);
-        Utils.evaluate(hook(updateGmsAlarmMethod), h -> setHookId(h, updateGmsAlarmMethod.getName())
-        ).intercept(hooker);
-        deoptimize(updateGmsAlarmMethod);
-        var updateGmsNetWorkMethod = GmsObserverClass.getDeclaredMethod("updateGmsNetWork", boolean.class);
-        Utils.evaluate(hook(updateGmsNetWorkMethod), h -> setHookId(h, updateGmsNetWorkMethod.getName())
-        ).intercept(hooker);
-        deoptimize(updateGmsNetWorkMethod);
-        var updateGoogleReletivesWakelockMethod = GmsObserverClass.getDeclaredMethod("updateGoogleReletivesWakelock", boolean.class);
-        Utils.evaluate(hook(updateGoogleReletivesWakelockMethod), h -> setHookId(h, updateGoogleReletivesWakelockMethod.getName())
-        ).intercept(hooker);
-        deoptimize(updateGoogleReletivesWakelockMethod);
+        // HyperOS 4.0.4+: initGmsChain / updateGmsAlarm / updateGmsNetWork /
+        // updateGoogleReletivesWakelock were removed (GMS net limit now goes
+        // through GreezeManagerService#updateGmsNetStatus, which is covered by
+        // the system_server side). Hook old APIs only when they still exist.
+        try {
+            var NetdExecutorClass = classLoader.loadClass("com.miui.powerkeeper.utils.NetdExecutor");
+            try {
+                var initGmsChainMethod = NetdExecutorClass.getDeclaredMethod("initGmsChain", String.class, int.class, String.class);
+                Utils.evaluate(hook(initGmsChainMethod), h -> setHookId(h, initGmsChainMethod.getName())
+                ).intercept(chain -> {
+                    var args = chain.getArgs().toArray();
+                    args[2] = "ACCEPT";
+                    return chain.proceed(args);
+                });
+                deoptimize(initGmsChainMethod);
+            } catch (NoSuchMethodException e) {
+                log(Log.INFO, TAG, "NetdExecutor#initGmsChain not present, skipped (HyperOS 4?)");
+            }
+        } catch (ClassNotFoundException e) {
+            log(Log.ERROR, TAG, "Failed to load NetdExecutor", e);
+        }
+        try {
+            var GmsObserverClass = classLoader.loadClass("com.miui.powerkeeper.utils.GmsObserver");
+            Hooker hooker = chain -> {
+                var args = chain.getArgs().toArray();
+                args[0] = false;
+                return chain.proceed(args);
+            };
+            String[] legacyGmsMethods = {"updateGmsAlarm", "updateGmsNetWork", "updateGoogleReletivesWakelock"};
+            for (var name : legacyGmsMethods) {
+                try {
+                    var m = GmsObserverClass.getDeclaredMethod(name, boolean.class);
+                    Utils.evaluate(hook(m), h -> setHookId(h, m.getName())).intercept(hooker);
+                    deoptimize(m);
+                } catch (NoSuchMethodException e) {
+                    log(Log.INFO, TAG, "GmsObserver#" + name + " not present, skipped (HyperOS 4?)");
+                }
+            }
+        } catch (ClassNotFoundException e) {
+            log(Log.ERROR, TAG, "Failed to load GmsObserver", e);
+        }
     }
 
     private void hookGlobalFeatureConfigureHelper(ClassLoader classLoader)
