@@ -117,24 +117,25 @@ public class RegisterActivity extends Activity {
     private void runRegister() {
         busy = true;
         runOnUi("步骤 1/4：清理旧 token 文件…");
-        String clean = runSu("rm -f "
+        String clean = runSuNs("rm -f "
                 + APPID_PATH + " "
                 + APPID_PATH_DE + " "
                 + "/data/data/" + WX_PKG + "/shared_prefs/com.google.firebase.messaging.xml "
                 + "/data/data/" + WX_PKG + "/no_backup/com.google.InstanceId.properties "
                 + "/data/data/" + WX_PKG + "/no_backup/com.google.android.gms.appid-no-backup "
-                + "/data/user_de/0/" + WX_PKG + "/no_backup/com.google.InstanceId.properties 2>/dev/null; echo CLEANED");
+                + "/data/user_de/0/" + WX_PKG + "/no_backup/com.google.InstanceId.properties "
+                + "2>/dev/null; echo CLEANED")[0];
         if (clean == null || !clean.contains("CLEANED")) {
             fail("需要 su 权限（KernelSU/Magisk）。请确认 root 已授予。");
             return;
         }
 
         runOnUi("步骤 2/4：强停微信…");
-        runSu("am force-stop " + WX_PKG);
+        runSuEx("am force-stop " + WX_PKG);
         sleep(1500);
 
         runOnUi("步骤 3/4：启动微信，请保持登录…");
-        runSu("am start -n " + WX_PKG + "/.ui.LauncherUI");
+        runSuEx("am start -n " + WX_PKG + "/.ui.LauncherUI");
 
         runOnUi("步骤 4/4：等待 FCM 注册（最长 60 秒）…");
         for (int i = 0; i < 60; i++) {
@@ -152,38 +153,67 @@ public class RegisterActivity extends Activity {
 
     /** 查 appid.xml 是否含 |T| 条目，返回 token 前缀。 */
     private String findToken() {
-        String out = runSu("cat " + APPID_PATH + " 2>/dev/null || cat " + APPID_PATH_DE + " 2>/dev/null");
-        if (out == null || !out.contains("|T|")) return null;
+        String[] paths = {APPID_PATH, APPID_PATH_DE,
+                "/data/user/0/" + WX_PKG + "/shared_prefs/com.google.android.gms.appid.xml"};
+        String out = null;
+        String stderr = null;
+        for (String p : paths) {
+            String[] r = runSuNs("cat '" + p + "'");
+            if (r[0] != null && r[0].contains("|T|")) { out = r[0]; break; }
+            if (stderr == null) stderr = r[1];
+        }
+        if (out == null) {
+            lastErr = (stderr == null ? "读取失败" : stderr.trim());
+            return null;
+        }
         int i = out.indexOf("|T|");
         int j = out.indexOf("token", i);
         if (j < 0) return "已注册（|T| 条目存在）";
         int s = out.indexOf(":", j) + 1;
         int e = out.indexOf(",", s);
         if (e < 0 || s <= 0) return "已注册（|T| 条目存在）";
-        return out.substring(s, e).replace("\"", "").trim();
+        return out.substring(s, e).replace("&quot;", "").replace("\"", "").trim();
+    }
+
+    /** 在 init 挂载命名空间执行（App 自身 namespace 看不到其他应用数据）。 */
+    private String[] runSuNs(String cmd) {
+        String q = cmd.replace("'", "'\\''");
+        return runSuEx("nsenter -t 1 -m -- sh -c '" + q + "'");
     }
 
     private void checkStatus() {
         runOnUi("检查中…");
         String t = findToken();
-        runOnUi(t == null ? "未检测到 token（appid.xml 无 |T| 条目）。"
+        runOnUi(t == null ? "未检测到 token。诊断：" + lastErr
                 : "当前已注册：" + t.substring(0, Math.min(64, t.length())) + "…");
     }
 
     private String runSu(String cmd) {
+        return runSuEx(cmd)[0];
+    }
+
+    /** 返回 [stdout, stderr, exitCode] */
+    private String[] runSuEx(String cmd) {        String[] ret = new String[]{"", "", "?"};
         try {
             Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
             BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
             StringBuilder sb = new StringBuilder();
             String line;
             while ((line = r.readLine()) != null) sb.append(line).append('\n');
+            BufferedReader re = new BufferedReader(new InputStreamReader(p.getErrorStream()));
+            StringBuilder se = new StringBuilder();
+            while ((line = re.readLine()) != null) se.append(line).append('\n');
             p.waitFor();
-            String s = sb.toString();
-            return s.isEmpty() ? "" : s;
+            ret[0] = sb.toString();
+            ret[1] = se.toString();
+            ret[2] = String.valueOf(p.exitValue());
         } catch (Exception e) {
-            return null;
+            ret[1] = e.toString();
         }
+        return ret;
     }
+
+    private volatile String lastErr = "";
 
     private void runOnUi(String msg) {
         main.post(() -> status.setText(msg));
