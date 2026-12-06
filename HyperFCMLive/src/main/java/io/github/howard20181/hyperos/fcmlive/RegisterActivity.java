@@ -6,9 +6,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -39,33 +40,42 @@ public class RegisterActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // 内容整体居中，避开顶部状态栏黑边
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(48, 64, 48, 48);
+        root.setGravity(Gravity.CENTER);
+        root.setPadding(48, 48, 48, 48);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        root.addView(card, cardLp);
 
         TextView title = new TextView(this);
         title.setText("微信 FCM 手动注册");
         title.setTextSize(22);
         title.setGravity(Gravity.CENTER);
-        root.addView(title);
+        card.addView(title);
 
         status = new TextView(this);
         status.setText("就绪。打开开关开始注册。");
         status.setTextSize(15);
+        status.setGravity(Gravity.CENTER);
         status.setPadding(0, 32, 0, 32);
-        root.addView(status);
+        card.addView(status);
 
         sw = new Switch(this);
         sw.setText("一键注册微信 FCM");
         sw.setTextSize(17);
+        sw.setGravity(Gravity.CENTER);
         sw.setOnCheckedChangeListener((btn, checked) -> {
             if (checked && !busy) {
                 showConfirmDialog();
-            } else if (!checked && busy) {
-                // 用户手动关闭时不做处理，注册流程自动跑完
             }
         });
-        root.addView(sw);
+        card.addView(sw);
 
         Button retry = new Button(this);
         retry.setText("重新检查注册状态");
@@ -74,12 +84,22 @@ public class RegisterActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = 32;
         retry.setLayoutParams(lp);
-        root.addView(retry);
+        card.addView(retry);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.addView(root);
-        setContentView(scroll);
+        // 让布局延伸到状态栏后面，并按 insets 内缩，避免被顶部黑边挡住
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top = insets.getSystemWindowInsetTop();
+            int bottom = insets.getSystemWindowInsetBottom();
+            v.setPadding(48, 48 + top, 48, 48 + bottom);
+            return insets;
+        });
+
+        FrameLayout frame = new FrameLayout(this);
+        frame.addView(root, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(frame);
     }
 
     private void showConfirmDialog() {
