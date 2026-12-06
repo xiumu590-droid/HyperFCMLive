@@ -86,6 +86,15 @@ public class RegisterActivity extends Activity {
         retry.setLayoutParams(lp);
         card.addView(retry);
 
+        Button checkUpdate = new Button(this);
+        checkUpdate.setText("检查更新（当前 v" + getVersionName() + "）");
+        checkUpdate.setOnClickListener(v -> checkUpdate());
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp2.topMargin = 16;
+        checkUpdate.setLayoutParams(lp2);
+        card.addView(checkUpdate);
+
         // 让布局延伸到状态栏后面，并按 insets 内缩，避免被顶部黑边挡住
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
@@ -186,6 +195,107 @@ public class RegisterActivity extends Activity {
         String t = findToken();
         runOnUi(t == null ? "未检测到 token。诊断：" + lastErr
                 : "当前已注册：" + t.substring(0, Math.min(64, t.length())) + "…");
+    }
+
+    private static final String REPO_API =
+            "https://api.github.com/repos/xiumu590-droid/HyperFCMLive/releases/latest";
+    private static final String REPO_PAGE = "https://github.com/xiumu590-droid/HyperFCMLive/releases";
+    private static final String GH_PROXY = "https://gh-proxy.com/";
+
+    private String getVersionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "?";
+        }
+    }
+
+    /** 比较版本号：远端 > 本地返回 true。 */
+    private static boolean isNewer(String remote, String local) {
+        String[] r = remote.replaceAll("[^0-9.]", "").split("\\.");
+        String[] l = local.replaceAll("[^0-9.]", "").split("\\.");
+        int n = Math.max(r.length, l.length);
+        for (int i = 0; i < n; i++) {
+            int rv = i < r.length && !r[i].isEmpty() ? Integer.parseInt(r[i]) : 0;
+            int lv = i < l.length && !l[i].isEmpty() ? Integer.parseInt(l[i]) : 0;
+            if (rv != lv) return rv > lv;
+        }
+        return false;
+    }
+
+    private void checkUpdate() {
+        runOnUi("检查更新中…");
+        exec.execute(() -> {
+            // 依次尝试：直连 GitHub API -> gh-proxy 镜像（两种写法）
+            String[] urls = {
+                    REPO_API,
+                    GH_PROXY + REPO_API,
+                    GH_PROXY + "api.github.com/repos/xiumu590-droid/HyperFCMLive/releases/latest"
+            };
+            String bodyText = null;
+            String lastErr = null;
+            for (String u : urls) {
+                try {
+                    java.net.HttpURLConnection c =
+                            (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(8000);
+                    c.setRequestProperty("Accept", "application/vnd.github+json");
+                    c.setRequestProperty("User-Agent", "HyperFCMLive");
+                    int code = c.getResponseCode();
+                    if (code != 200) { lastErr = "HTTP " + code; continue; }
+                    StringBuilder sb = new StringBuilder();
+                    try (BufferedReader br = new BufferedReader(
+                            new InputStreamReader(c.getInputStream(), "UTF-8"))) {
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                    }
+                    bodyText = sb.toString();
+                    break;
+                } catch (Exception e) {
+                    lastErr = e.getClass().getSimpleName();
+                }
+            }
+            if (bodyText == null) {
+                runOnUi("检查更新失败：网络不可用（" + lastErr + "）");
+                return;
+            }
+            try {
+                org.json.JSONObject json = new org.json.JSONObject(bodyText);
+                String tag = json.optString("tag_name", "");
+                String name = json.optString("name", tag);
+                String body = json.optString("body", "");
+                String htmlUrl = json.optString("html_url", REPO_PAGE);
+                String local = getVersionName();
+                // 下载页也走镜像，避免直连打不开
+                String downloadUrl = GH_PROXY + htmlUrl;
+                if (isNewer(tag, local)) {
+                    runOnUi("发现新版本 " + tag);
+                    main.post(() -> new AlertDialog.Builder(this)
+                            .setTitle("发现新版本：" + tag)
+                            .setMessage((name.isEmpty() ? "" : name + "\n\n")
+                                    + (body.length() > 600 ? body.substring(0, 600) + "…" : body)
+                                    + "\n\n当前版本：v" + local)
+                            .setPositiveButton("前往下载", (d, w) -> {
+                                try {
+                                    startActivity(new android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse(downloadUrl)));
+                                } catch (Exception ignored) { }
+                            })
+                            .setNegativeButton("稍后", null)
+                            .show());
+                } else {
+                    runOnUi("已是最新版本（v" + local + "）");
+                    main.post(() -> new AlertDialog.Builder(this)
+                            .setTitle("检查更新")
+                            .setMessage("当前 v" + local + " 已是最新版本。")
+                            .setPositiveButton("好", null).show());
+                }
+            } catch (Exception e) {
+                runOnUi("检查更新失败：数据解析错误（" + e.getClass().getSimpleName() + "）");
+            }
+        });
     }
 
     private String runSu(String cmd) {
