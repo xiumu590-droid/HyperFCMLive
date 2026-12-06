@@ -2,6 +2,10 @@
 
 一句话介绍：**修复澎湃系统对谷歌推送（FCM/GMS）的广播与冻结限制，并内置「一键注册微信 FCM」工具的 LSPosed 模块。**
 
+> **项目来源声明**：本项目原本由 [Howard20181/HyperOS_FCM_Live](https://github.com/Howard20181/HyperOS_FCM_Live) 项目发展而来——本仓库是在其基础上进行**适配**并**添加额外功能**的分支版本，原作者为 Howard20181，License 沿用 GPL-3.0。所有核心思路与大部分代码来自原项目，在此致谢。
+>
+> **版本适配范围**：原项目本应兼容 **HyperOS 1.0 ~ 3.0**；本适配版**额外适配了 HyperOS 4.x**（`triggerGMSLimitAction` 无参新链路、`ListAppsManager` 静态字段重命名、PowerKeeper 重构等），并**新增了对微信单独一键注册 FCM 的功能**。同一 APK 运行时自动探测系统版本，OS1–OS3 走原有逻辑，OS4 走新适配逻辑。
+
 ## 功能
 
 - **解除澎湃对 GMS 推送的系统级限制**（`system_server` + `powerkeeper` 双侧 hook）
@@ -9,10 +13,11 @@
   - 阻断 `triggerGMSLimitAction` 快速冻结 GMS，GMS 不再被限速/断网
   - GMS 移出系统黑名单、断网黑名单，加入 Doze 白名单
   - 推送广播自动补 `FLAG_INCLUDE_STOPPED_PACKAGES` 并临时加入电源豁免
-- **自适应 HyperOS 3.0 与 HyperOS 4.x**（同一 APK，运行时探测）
-  - OS4：`triggerGMSLimitAction` 无参新链路、`ListAppsManager` 静态字段重命名均已适配
+- **自适应 HyperOS 1.0 ~ 4.x**（同一 APK，运行时探测）
+  - OS1–OS3：原项目本应兼容的范围，走原有 hook 逻辑
+  - OS4：**本版额外适配**——`triggerGMSLimitAction` 无参新链路、`ListAppsManager` 静态字段重命名均已适配
   - PowerKeeper 旧 API（`initGmsChain` 等）存在才 hook，缺失时静默跳过
-- **一键注册微信 FCM**（桌面图标打开）
+- **一键注册微信 FCM**（**本版新增功能**，桌面图标打开）
   - 开关弹窗说明注册成功后的省电配置 → 自动清理旧 token → 重启微信 → 轮询注册结果
   - 注册成功后无需自启动，省电策略设为「智能限制后台运行」即可收到推送
 
@@ -23,7 +28,13 @@
 3. LSPosed 中启用模块，作用域勾选 **system** 和 **com.miui.powerkeeper**
 4. 重启设备
 
-> 已知适配设备：Redmi K Pad 2（OS 4.0.4.0 / Android 17）、Redmi K60 Ultra（OS 3.0.305.0 / Android 16）
+## 已知适配设备
+
+| 设备 | 系统 | 适配情况 |
+|---|---|---|
+| Redmi K Pad 2 | HyperOS 4.0.4.0 / Android 17 | 本版额外适配（OS4 新链路） |
+| Redmi K60 Ultra | HyperOS 3.0.305.0 / Android 16 | 原项目本应兼容范围 |
+| 其他 OS1 ~ OS3 机型 | — | 原项目已兼容 |
 
 ## 使用示例：一键注册微信 FCM
 
